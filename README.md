@@ -1,243 +1,123 @@
-#  FinAI — Financial Intelligence Engine
+# FinAI
 
-FinAI is a deterministic financial intelligence engine that transforms raw personal finance data into risk-aware insights, realistic recommendations, and explainable metrics.
+A personal finance app with a rules-based engine. You enter your salary, expenses, assets, debts and goals, and it works out your financial health, a debt payoff date and whether your goals are realistic. An AI advisor answers questions using those results.
 
-> ⚠️ FinAI is not an AI model and not a UI calculator.  
-> It is a rules-based, precision-first financial engine designed to prevent unsafe or unrealistic financial advice.
+> For education and information only. This is not financial advice.
 
----
+## Features
 
-## ✨ Why FinAI Exists
+- Email or Google sign-in
+- Expenses, assets, liabilities and goals
+- Health score, net worth, monthly surplus and emergency fund
+- Debt payoff date and a 12-month net worth projection
+- An AI advisor, limited to 20 questions per user per day
+- Installable as an app (PWA)
 
-Most personal finance apps:
-- Ignore asset liquidity
-- Overestimate safety during low-spend months
-- Suggest unrealistic investment amounts
-- Spread financial logic across frontend and backend
+All the numbers come from the engine, which is plain code with no AI in it. The same input on the same date always gives the same result, and money is calculated with `Decimal`. The AI only writes the advisor's replies.
 
-FinAI fixes this by acting as a single source of truth for all financial decisions.
+## Built with
 
----
+FastAPI and MongoDB on the back end; React, Vite and Tailwind CSS on the front end; an LLM through OpenRouter for the advisor.
 
-## 🧠 Design Principles
+## Run it
 
-- Precision First  
-  All monetary calculations use `Decimal` (no floating-point errors).
+Needs Python 3.11 or newer, Node.js 20.19 or newer, and MongoDB.
 
-- Liquidity-Aware  
-  Not all assets are equal — only liquid assets count for emergencies.
+**Backend**, on http://localhost:8000:
 
-- Human-Realistic Advice  
-  Investment recommendations are capped using real-world advisory rules.
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --reload
+```
 
-- Hard to Game  
-  Emergency funds, scores, and goals cannot be inflated artificially.
+Create `backend/.env` first:
 
-- Deterministic & Explainable  
-  Same input → same output. Always.
+| Variable | Default | Purpose |
+|---|---|---|
+| `SECRET_KEY` | none, required | Signs the login tokens |
+| `MONGO_URI`, `DB_NAME` | none, required | Database server and name |
+| `ENCRYPTION_KEY` | none | Encrypts saved advisor chats. **Without it they are stored as plain text** |
+| `OPENROUTER_API_KEY` | none | Needed for the AI advisor |
+| `GOOGLE_CLIENT_ID` | none | Needed for Google sign-in |
+| `CORS_ORIGINS` | local and deployed site | Allowed front ends, separated by commas |
+| `ACCESS_TOKEN_MINUTES` | `60` | How long a login lasts |
 
----
+Create an `ENCRYPTION_KEY` with:
 
-## 📥 Inputs
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-FinAI consumes raw user data directly from the database.
+**Front end**, on http://localhost:5173, in a second terminal:
 
-### User Profile
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-{
-  "salary": number,
-  "rent": number,
-  "current_savings": number
-}
-Expenses
+Create `frontend/.env` first:
 
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | Set to `http://localhost:8000`. Without it the site uses the deployed backend |
+| `VITE_GOOGLE_CLIENT_ID` | Needed for Google sign-in |
 
+**Tests:**
 
-  { "amount": number }
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest
+```
 
-Assets
+## How the engine works
 
+The code is in `backend/services/financial_engine.py`.
 
+| Result | How it is calculated |
+|---|---|
+| Net worth | Savings + assets − debts |
+| Monthly burn | Rent + this month's expenses + loan payments |
+| Surplus | Salary − monthly burn |
+| Emergency months | (Savings + assets with a liquidity score of 4 or 5) ÷ monthly burn |
+| Recommended investment | The lower of 30% of the surplus and 20% of salary |
+| Debt payoff | Half of any surplus goes to extra payments. If interest is at least the payment, or payoff takes over 30 years, it reports a debt trap |
+| Projection | Net worth over 12 months, adding the surplus and 0.5% monthly growth |
 
-  {
-    "type": "Bank | Mutual Fund | Stock | Gold | Real Estate | PF | Crypto",
-    "value": number,
-    "liquidity_score": 1-5
-  }
+**Goals** are compared with the surplus, one at a time:
 
-Liabilities
+| Status | Monthly saving needed |
+|---|---|
+| On Track | Within the surplus |
+| At Risk | More than the surplus |
+| Unrealistic | More than twice the surplus |
 
+**Health score**, out of 100, starts at 50:
 
+- +15 for a positive surplus
+- +15 for more than 3 months of emergency funds
+- −20 for a debt trap, or a payoff longer than 60 months
 
-  {
-    "outstanding_amount": number,
-    "monthly_payment": number
-  }
+## API
 
-Goals
+Everything is under `/v1`, except `/health`. FastAPI's interactive docs are at `/docs`.
 
+| Path | What it does |
+|---|---|
+| `/v1/auth/register`, `/login`, `/google-login`, `/logout` | Accounts |
+| `GET /v1/finance/data` | Everything for the dashboard, including the engine's results |
+| `POST /v1/finance/onboard` | Saves the profile |
+| `POST /v1/finance/{expenses, assets, liabilities, goals}` | Adds an entry |
+| `DELETE /v1/finance/{expenses, assets, liabilities, goals}/{id}` | Deletes an entry |
+| `POST /v1/ai/advisor`, `GET /v1/ai/advisor/history` | The AI advisor |
 
+## Deploy
 
-  {
-    "name": string,
-    "target_amount": number,
-    "target_date": "YYYY-MM-DD"
-  }
-
-## 🧮 What FinAI Calculates
-### 💰 Net Worth
-
-
-Net Worth = Total Assets − Total Debt
-Used to identify long-term financial risk and bankruptcy scenarios.
-
-### 🚨 Emergency Fund (Liquidity-Aware)
-Only assets with liquidity_score ≥ 4 are counted.
-
-To prevent manipulation:
-
-Monthly burn is stabilized
-
-Baseline burn is at least 50% of salary
-
-
-
-Emergency Months = Liquid Assets / Baseline Burn
-### 🔥 Monthly Burn & Surplus
-
-
-Monthly Burn = Rent + Expenses + EMI
-Surplus = Salary − Monthly Burn
-A negative surplus:
-
-Triggers overspending warnings
-
-Reduces the financial health score
-
-### 📈 Investment Recommendation (Capped Logic)
-
-
-Recommended Investment =
-min(
-  30% of monthly surplus,
-  20% of gross salary
-)
-This prevents:
-
-Unrealistic advice during lean months
-
-Over-optimization when lifestyle costs are temporarily low
-
-### 📊 Financial Ratios
-Savings Rate
-
-
-
-(Surplus / Salary) × 100
-Debt Ratio
-
-
-
-(EMI / Salary) × 100
-These ratios directly influence the health score.
-
-### 🎯 Goal Feasibility Engine
-Each financial goal is evaluated mathematically.
-
-How it works
-- Calculate months remaining until the target date
-
-- Compute required monthly savings
-
-- Compare against available surplus
-
-Goal Status
-- Status	Meaning
-- On Track	Achievable with current finances
-- At Risk	Requires lifestyle adjustments
-- Impossible	Mathematically infeasible
-
-No false optimism.
-
-### 🏥 Financial Health Score (0–100)
-The score is intentionally conservative and hard to game.
-
-Factors
-- ✅ High savings rate
-
-- ✅ Low debt ratio
-
-- ✅ Adequate emergency fund
-
-- ❌ Overspending
-
-- ❌ High EMI burden
-
-- ❌ Negative net worth
-
-Scores are clamped between 0 and 100.
-
-### 📤 Output Schema
-
-
-{
-  "score": number,
-  "net_worth": number,
-  "total_assets": number,
-  "liquid_assets": number,
-  "monthly_burn": number,
-  "surplus": number,
-  "recommended_investment": number,
-  "emergency_months": number,
-  "savings_rate": number,
-  "debt_ratio": number,
-  "monthly_emi_burden": number,
-  "allocation": object,
-  "analyzed_goals": array
-}
-This output is:
-
-- UI-ready
-
-- AI-safe
-
-- Deterministic
-
-- Easy to test
-
-## 🧪 Edge Cases Handled
-- Zero income
-
-- Overspending months
-
-- Only locked assets
-
-- EMI > salary
-
-- Expired goals
-
-- Negative net worth
-
-## 🔒 Safety by Design
-FinAI ensures:
-
-- No AI can give reckless advice
-
-- No UI can bypass financial constraints
-
-- All recommendations are explainable
-
-- FinAI protects users from bad financial decisions — even if they try to game the system.
-
-## 📁 Location
-
-
-backend/services/financial_engine.py
-
-
-## 📌 Disclaimer
-This project is for educational and informational purposes only
-and does not constitute financial advice.
+`backend/Dockerfile` runs the API on the port in `PORT`, or 8080 if that is not set.
 
 ## License
 
